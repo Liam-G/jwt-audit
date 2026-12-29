@@ -3,17 +3,35 @@
 from __future__ import annotations
 
 import hashlib
-import threading
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, replace
-from email.utils import parsedate_to_datetime
+from dataclasses import replace
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
+from . import __version__
+from .baseline import (
+    DEFAULT_DENIAL_PATTERNS,
+    DENIED_STATUSES,
+    LOGIN_MARKERS,
+    ProtectedEndpoint,
+    discover_protected_endpoints,
+    follow_same_origin_redirects,
+    is_denied_response,
+)
+from .http_client import (
+    ALLOWED_METHODS,
+    RETRYABLE_STATUSES,
+    ConfigurationError,
+    HttpTransport,
+    ScanLimitReached,
+    normalize_endpoint,
+    normalize_target,
+    same_origin,
+)
 from .models import Finding, ScanReport
 from .profiles import PROFILES, ScanProfile
 from .tokens import (
@@ -25,76 +43,25 @@ from .tokens import (
     generate_candidates,
 )
 
-DENIED_STATUSES = frozenset({401, 403})
-DEFAULT_DENIAL_PATTERNS = (
-    "unauthorized",
-    "not authorized",
-    "access denied",
-    "forbidden",
-    "invalid token",
-    "invalid credentials",
-    "authentication required",
-    "not authenticated",
-    "credenziali di accesso non valide",
-)
-LOGIN_MARKERS = ("login", "signin", "sign-in", "authenticate", "unauthorized", "forbidden")
-RETRYABLE_STATUSES = frozenset({429, 502, 503, 504})
-ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"})
+__all__ = [
+    "ALLOWED_METHODS",
+    "ConfigurationError",
+    "DEFAULT_DENIAL_PATTERNS",
+    "DENIED_STATUSES",
+    "LOGIN_MARKERS",
+    "ProtectedEndpoint",
+    "RETRYABLE_STATUSES",
+    "ScanLimitReached",
+    "Scanner",
+    "normalize_endpoint",
+    "normalize_target",
+]
 
-
-class ConfigurationError(ValueError):
-    """Raised when a scan configuration is invalid."""
-
-
-class ScanLimitReached(RuntimeError):
-    """Raised internally when a configured request or runtime budget is exhausted."""
-
-
-@dataclass(frozen=True)
-class ProtectedEndpoint:
-    endpoint: str
-    method: str
-    status: int
-
-
-def normalize_target(target: str, *, allow_insecure_http: bool = False) -> str:
-    target = target.strip()
-    parsed = urlsplit(target)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ConfigurationError("target must be an absolute HTTP(S) URL")
-    if parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ConfigurationError("target must not contain credentials, a query, or a fragment")
-    if parsed.scheme == "http" and not allow_insecure_http:
-        if parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
-            raise ConfigurationError(
-                "plain HTTP is limited to loopback; use --allow-insecure-http when authorized"
-            )
-    return target.rstrip("/") + "/"
-
-
-def normalize_endpoint(endpoint: str) -> str:
-    endpoint = endpoint.strip()
-    if not endpoint.startswith("/") or endpoint.startswith("//"):
-        raise ConfigurationError(f"endpoint must be an absolute path: {endpoint!r}")
-    parsed = urlsplit(endpoint)
-    if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
-        raise ConfigurationError(
-            f"endpoint must not contain a URL, query, or fragment: {endpoint!r}"
-        )
-    return endpoint
+_same_origin = same_origin
 
 
 def _secret_fingerprint(secret: str) -> str:
     return f"sha256:{hashlib.sha256(secret.encode()).hexdigest()[:12]}"
-
-
-def _same_origin(left: str, right: str) -> bool:
-    first, second = urlsplit(left), urlsplit(right)
-    return (first.scheme, first.hostname, first.port) == (
-        second.scheme,
-        second.hostname,
-        second.port,
-    )
 
 
 class Scanner:
@@ -113,7 +80,7 @@ class Scanner:
         max_candidates: int = 5_000,
         max_endpoints: int = 500,
         workers: int | None = None,
-        user_agent: str = "jwt-audit/0.3 (+authorized-security-testing)",
+        user_agent: str = f"jwt-audit/{__version__} (+authorized-security-testing)",
         denial_patterns: Iterable[str] = (),
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
@@ -123,26 +90,30 @@ class Scanner:
         sleeper: Callable[[float], None] = time.sleep,
         progress: Callable[[str], None] | None = None,
     ) -> None:
-        if timeout <= 0:
-            raise ConfigurationError("timeout must be greater than zero")
-        if delay < 0:
-            raise ConfigurationError("delay cannot be negative")
-        if rate is not None and rate <= 0:
-            raise ConfigurationError("rate must be greater than zero")
-        if not 0 <= retries <= 10:
-            raise ConfigurationError("retries must be between 0 and 10")
-        if backoff < 0 or backoff > 60:
-            raise ConfigurationError("backoff must be between 0 and 60 seconds")
-        if max_requests < 1:
-            raise ConfigurationError("max-requests must be greater than zero")
-        if max_runtime <= 0:
-            raise ConfigurationError("max-runtime must be greater than zero")
         if max_candidates < 1:
             raise ConfigurationError("max-candidates must be greater than zero")
         if max_endpoints < 1:
             raise ConfigurationError("max-endpoints must be greater than zero")
         if workers is not None and not 1 <= workers <= 32:
             raise ConfigurationError("workers must be between 1 and 32")
+        if any(not pattern.strip() for pattern in denial_patterns):
+            raise ConfigurationError("denial patterns cannot be empty")
+        self._transport = HttpTransport(
+            timeout=timeout,
+            delay=delay,
+            rate=rate,
+            retries=retries,
+            backoff=backoff,
+            max_requests=max_requests,
+            max_runtime=max_runtime,
+            user_agent=user_agent,
+            headers=headers,
+            proxy=proxy,
+            verify_tls=verify_tls,
+            token_cookie=token_cookie,
+            session=session,
+            sleeper=sleeper,
+        )
         self.timeout = timeout
         self.delay = delay
         self.rate = rate
@@ -154,71 +125,21 @@ class Scanner:
         self.max_endpoints = max_endpoints
         self.workers = workers
         self.user_agent = user_agent
-        self.headers = dict(headers or {})
-        if any(key.lower() == "authorization" for key in self.headers):
-            raise ConfigurationError("custom Authorization headers are not supported")
+        self.headers = self._transport.headers
         self.proxy = proxy
         self.verify_tls = verify_tls
         self.token_cookie = token_cookie
-        if any(not pattern.strip() for pattern in denial_patterns):
-            raise ConfigurationError("denial patterns cannot be empty")
         self.denial_patterns = tuple(
             dict.fromkeys((*DEFAULT_DENIAL_PATTERNS, *(p.lower() for p in denial_patterns)))
         )
-        self._injected_session = session
-        self._sleep = sleeper
         self._progress = progress or (lambda _: None)
-        self._counter_lock = threading.RLock()
-        self.requests_sent = 0
-        self._deadline: float | None = None
-        self._next_request_at = 0.0
-        self._limit_reason: str | None = None
 
-    def _limit(self, reason: str) -> ScanLimitReached:
-        with self._counter_lock:
-            if self._limit_reason is None:
-                self._limit_reason = reason
-        return ScanLimitReached(reason)
-
-    def _acquire_request_slot(self) -> None:
-        """Reserve one request from the global budget and apply global pacing."""
-        with self._counter_lock:
-            now = time.monotonic()
-            if self._deadline is not None and now >= self._deadline:
-                raise self._limit(f"maximum runtime of {self.max_runtime:g}s reached")
-            if self.requests_sent >= self.max_requests:
-                raise self._limit(f"maximum request budget of {self.max_requests} reached")
-            interval = 1.0 / self.rate if self.rate is not None else 0.0
-            scheduled = max(now, self._next_request_at)
-            if self._deadline is not None and scheduled + self.delay >= self._deadline:
-                raise self._limit(f"maximum runtime of {self.max_runtime:g}s reached")
-            self._next_request_at = scheduled + interval
-            self.requests_sent += 1
-        wait = max(0.0, scheduled - time.monotonic()) + self.delay
-        if wait:
-            self._sleep(wait)
-
-    def _retry_delay(self, response: requests.Response | None, attempt: int) -> float:
-        value = str(response.headers.get("Retry-After", "")) if response is not None else ""
-        if value:
-            try:
-                return min(60.0, max(0.0, float(value)))
-            except ValueError:
-                try:
-                    parsed = parsedate_to_datetime(value)
-                    return min(60.0, max(0.0, parsed.timestamp() - time.time()))
-                except (TypeError, ValueError, OverflowError):
-                    pass
-        return min(60.0, self.backoff * float(2**attempt))
+    @property
+    def requests_sent(self) -> int:
+        return self._transport.requests_sent
 
     def _session(self) -> requests.Session:
-        if self._injected_session is not None:
-            return self._injected_session
-        session = requests.Session()
-        session.headers.update({"User-Agent": self.user_agent, **self.headers})
-        if self.proxy:
-            session.proxies.update({"http": self.proxy, "https": self.proxy})
-        return session
+        return self._transport.create_session()
 
     def _request(
         self,
@@ -228,43 +149,19 @@ class Scanner:
         *,
         token: str | None = None,
     ) -> requests.Response:
-        headers = {"Authorization": f"Bearer {token}"} if token and not self.token_cookie else None
-        cookies = {self.token_cookie: token} if token and self.token_cookie else None
-        last_error: requests.RequestException | None = None
-        for attempt in range(self.retries + 1):
-            self._acquire_request_slot()
-            try:
-                response = session.request(
-                    method,
-                    url,
-                    headers=headers,
-                    cookies=cookies,
-                    timeout=self.timeout,
-                    allow_redirects=False,
-                    verify=self.verify_tls,
-                )
-            except (requests.ConnectionError, requests.Timeout) as exc:
-                last_error = exc
-                if attempt >= self.retries:
-                    raise
-                self._sleep(self._retry_delay(None, attempt))
-                continue
-            if response.status_code not in RETRYABLE_STATUSES or attempt >= self.retries:
-                return response
-            self._sleep(self._retry_delay(response, attempt))
-        assert last_error is not None  # pragma: no cover - loop always returns or raises
-        raise last_error
+        return self._transport.request(session, method, url, token=token)
+
+    def _request_positional(
+        self,
+        session: requests.Session,
+        method: str,
+        url: str,
+        token: str | None = None,
+    ) -> requests.Response:
+        return self._request(session, method, url, token=token)
 
     def _denied(self, response: requests.Response) -> bool:
-        if response.status_code in DENIED_STATUSES:
-            return True
-        location = response.headers.get("Location", "").lower()
-        if 300 <= response.status_code < 400 and any(
-            marker in location for marker in LOGIN_MARKERS
-        ):
-            return True
-        body = response.text[:8192].lower()
-        return any(pattern in body for pattern in self.denial_patterns)
+        return is_denied_response(response, self.denial_patterns)
 
     def _follow_candidate(
         self,
@@ -274,22 +171,14 @@ class Scanner:
         response: requests.Response,
         token: str,
     ) -> tuple[requests.Response, str]:
-        current_url = initial_url
-        current = response
-        for _ in range(3):
-            if not 300 <= current.status_code < 400:
-                break
-            location = current.headers.get("Location")
-            if not location:
-                break
-            if any(marker in location.lower() for marker in LOGIN_MARKERS):
-                break
-            next_url = urljoin(current_url, location)
-            if not _same_origin(initial_url, next_url):
-                break
-            current_url = next_url
-            current = self._request(session, method, current_url, token=token)
-        return current, current_url
+        return follow_same_origin_redirects(
+            self._request_positional,
+            session,
+            method,
+            initial_url,
+            response,
+            token,
+        )
 
     def _discover(
         self,
@@ -299,25 +188,15 @@ class Scanner:
         profile: ScanProfile,
         errors: list[str],
     ) -> tuple[list[ProtectedEndpoint], int]:
-        protected: list[ProtectedEndpoint] = []
-        tested = 0
-        for endpoint in endpoints:
-            url = urljoin(target, endpoint.lstrip("/"))
-            try:
-                for method_index, method in enumerate(profile.methods):
-                    baseline = self._request(session, method, url)
-                    if method_index == 0:
-                        tested += 1
-                    if self._denied(baseline):
-                        protected.append(ProtectedEndpoint(endpoint, method, baseline.status_code))
-                        break
-                    if baseline.status_code != 405:
-                        break
-            except ScanLimitReached:
-                break
-            except requests.RequestException as exc:
-                errors.append(f"{target.rstrip('/')}{endpoint}: {type(exc).__name__}: {exc}")
-        return protected, tested
+        return discover_protected_endpoints(
+            self._request_positional,
+            session,
+            target,
+            endpoints,
+            profile,
+            self.denial_patterns,
+            errors,
+        )
 
     def _candidate_finding(
         self,
@@ -530,10 +409,7 @@ class Scanner:
         if not include_builtin_payloads and not clean_payloads:
             raise ConfigurationError("at least one payload is required")
 
-        self.requests_sent = 0
-        self._limit_reason = None
-        self._next_request_at = 0.0
-        self._deadline = time.monotonic() + self.max_runtime
+        self._transport.reset_budget()
 
         findings: list[Finding] = []
         errors: list[str] = []
@@ -563,8 +439,8 @@ class Scanner:
                 except Exception as exc:  # pragma: no cover - defensive worker boundary
                     errors.append(f"{jobs[future]}: {type(exc).__name__}: {exc}")
         notes: list[str] = []
-        if self._limit_reason:
-            notes.append(f"scan stopped early: {self._limit_reason}")
+        if self._transport.limit_reason:
+            notes.append(f"scan stopped early: {self._transport.limit_reason}")
         base_payload_count = (
             len(default_payloads())
             if profile == "safe"

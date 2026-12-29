@@ -1,3 +1,12 @@
+jwt-audit (0.4.0-1) unstable; urgency=medium
+
+  * Add offline JWT inspection rules JWT011-JWT014 (crit, nbf/iat, jti/alg, typ).
+  * Add offline --jwks and --key signature verification and SARIF inspection reports.
+  * Add rules and explain subcommands with RFC references and remediation advice.
+  * Modularize HTTP transport and baseline detection out of scanner.py.
+
+ -- Liam Giannini <contact@webcracy.ch>  Tue, 29 Dec 2026 21:30:00 +0100
+
 jwt-audit (0.3.0-1) unstable; urgency=medium
 
   * Add endpoint imports, fuzz corpora, method controls, and hard scan limits.

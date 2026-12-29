@@ -1,0 +1,103 @@
+name: JWT Audit (Offline Inspection)
+description: Inspect JWTs offline for hygiene, claim, and signature issues and upload SARIF
+inputs:
+  token-file:
+    description: Path to a file containing a compact JWT to inspect offline
+    required: true
+  jwks:
+    description: Optional path to a local JWKS JSON file for offline signature verification
+    required: false
+    default: ""
+  key:
+    description: Optional path to a local PEM public key or certificate for offline verification
+    required: false
+    default: ""
+  secret-file:
+    description: Optional path to a newline-delimited candidate secret wordlist
+    required: false
+    default: ""
+  common-secrets:
+    description: Check built-in placeholder HMAC secrets (true or false)
+    required: false
+    default: "false"
+  require-asymmetric:
+    description: Flag symmetric HS* algorithms under JWT013 (true or false)
+    required: false
+    default: "false"
+  strict:
+    description: Enable strict typ header validation under JWT014 (true or false)
+    required: false
+    default: "false"
+  expected-typ:
+    description: Optional expected typ header value (for example JWT or at+jwt)
+    required: false
+    default: ""
+  sarif-output:
+    description: Output path for the generated SARIF 2.1.0 report
+    required: false
+    default: "jwt-audit.sarif"
+  upload-sarif:
+    description: Upload SARIF to GitHub Code Scanning (true or false)
+    required: false
+    default: "true"
+outputs:
+  exit-code:
+    description: Exit status from jwt-audit inspect (0 clean, 1 error, 2 findings)
+    value: ${{ steps.inspect.outputs.exit-code }}
+  sarif-file:
+    description: Path to the generated SARIF report
+    value: ${{ inputs.sarif-output }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python -m pip install "${{ github.action_path }}[asymmetric]"
+    - id: inspect
+      shell: bash
+      env:
+        JWT_TOKEN_FILE: ${{ inputs.token-file }}
+        JWT_JWKS: ${{ inputs.jwks }}
+        JWT_KEY: ${{ inputs.key }}
+        JWT_SECRET_FILE: ${{ inputs.secret-file }}
+        JWT_COMMON_SECRETS: ${{ inputs.common-secrets }}
+        JWT_REQUIRE_ASYMMETRIC: ${{ inputs.require-asymmetric }}
+        JWT_STRICT: ${{ inputs.strict }}
+        JWT_EXPECTED_TYP: ${{ inputs.expected-typ }}
+        JWT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+      run: |
+        args=(inspect --token-file "$JWT_TOKEN_FILE" --format sarif --output "$JWT_SARIF_OUTPUT")
+        if [ -n "$JWT_JWKS" ]; then
+          args+=(--jwks "$JWT_JWKS")
+        fi
+        if [ -n "$JWT_KEY" ]; then
+          args+=(--key "$JWT_KEY")
+        fi
+        if [ -n "$JWT_SECRET_FILE" ]; then
+          args+=(--secret-file "$JWT_SECRET_FILE")
+        fi
+        if [ "$JWT_COMMON_SECRETS" = "true" ]; then
+          args+=(--common-secrets)
+        fi
+        if [ "$JWT_REQUIRE_ASYMMETRIC" = "true" ]; then
+          args+=(--require-asymmetric)
+        fi
+        if [ "$JWT_STRICT" = "true" ]; then
+          args+=(--strict)
+        fi
+        if [ -n "$JWT_EXPECTED_TYP" ]; then
+          args+=(--expected-typ "$JWT_EXPECTED_TYP")
+        fi
+        set +e
+        jwt-audit "${args[@]}"
+        inspect_exit=$?
+        set -e
+        echo "exit-code=$inspect_exit" >> "$GITHUB_OUTPUT"
+    - uses: github/codeql-action/upload-sarif@v4
+      if: always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif-output) != ''
+      with:
+        sarif_file: ${{ inputs.sarif-output }}
+        category: jwt-audit
+    - shell: bash
+      env:
+        JWT_INSPECT_EXIT: ${{ steps.inspect.outputs.exit-code }}
+      run: exit "$JWT_INSPECT_EXIT"

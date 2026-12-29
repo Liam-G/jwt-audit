@@ -22,7 +22,8 @@ from .discovery import (
 )
 from .inspector import inspect_token
 from .profiles import ENDPOINT_PACKS, PROFILES
-from .reporting import render_scan
+from .reporting import render_inspection, render_scan
+from .rules import get_rule, render_rule_explanation, render_rules
 from .scanner import ConfigurationError, Scanner, normalize_endpoint, normalize_target
 from .tokens import (
     COMMON_SECRETS,
@@ -189,8 +190,62 @@ def build_parser() -> argparse.ArgumentParser:
         "--token-file", type=Path, help="Read the token from a file (stdin otherwise)"
     )
     _add_secret_options(inspect)
-    inspect.add_argument("--format", choices=("text", "json"), default="text")
+    inspect.add_argument(
+        "--jwks",
+        type=Path,
+        help="Verify token signature offline against a local JWKS JSON file",
+    )
+    inspect.add_argument(
+        "--key",
+        type=Path,
+        help="Verify token signature offline against a local PEM public key or certificate",
+    )
+    inspect.add_argument(
+        "--require-asymmetric",
+        action="store_true",
+        help="Flag symmetric HS* algorithms under JWT013",
+    )
+    inspect.add_argument(
+        "--strict",
+        action="store_true",
+        help="Enable strict typ header validation (JWT014)",
+    )
+    inspect.add_argument(
+        "--expected-typ",
+        metavar="TYPE",
+        help="Require a specific typ header value (for example JWT or at+jwt)",
+    )
+    inspect.add_argument(
+        "--supported-crit",
+        action="append",
+        default=[],
+        metavar="HEADER",
+        help="Critical header extension understood by the verifier; repeatable",
+    )
+    inspect.add_argument(
+        "--clock-skew",
+        type=int,
+        default=300,
+        help="Allowed clock skew in seconds for future iat checks (default: 300)",
+    )
+    inspect.add_argument(
+        "--explain",
+        action="store_true",
+        help="Include RFC references and remediation advice for reported issues",
+    )
+    inspect.add_argument("--format", choices=("text", "json", "sarif"), default="text")
     inspect.add_argument("--output", type=Path)
+
+    rules_cmd = commands.add_parser(
+        "rules", help="List all offline JWT inspection rules (JWT001-JWT014)"
+    )
+    rules_cmd.add_argument("--format", choices=("text", "json"), default="text")
+
+    explain_cmd = commands.add_parser(
+        "explain", help="Show RFC references and remediation advice for a rule ID"
+    )
+    explain_cmd.add_argument("rule_id", metavar="RULE_ID", help="Rule ID such as JWT011")
+    explain_cmd.add_argument("--format", choices=("text", "json"), default="text")
     return parser
 
 
@@ -486,24 +541,14 @@ def _run_scan(args: argparse.Namespace) -> int:
     return 2 if report.findings else 0
 
 
-def _render_inspection(result: dict[str, Any], output_format: str) -> str:
-    if output_format == "json":
-        return json.dumps(result, indent=2) + "\n"
-    lines = [
-        "jwt-audit offline inspection",
-        f"algorithm: {result['summary']['algorithm']}",
-        f"issues: {result['summary']['issues']}",
-        f"highest severity: {result['summary']['highest_severity']}",
-    ]
-    for issue in result["issues"]:
-        lines.extend(
-            (
-                "",
-                f"[{issue['severity'].upper()}] {issue['id']} {issue['title']}",
-                f"  {issue['detail']}",
-            )
-        )
-    return "\n".join(lines) + "\n"
+def _render_inspection(
+    result: dict[str, Any],
+    output_format: str,
+    *,
+    explain: bool = False,
+    artifact_uri: str = "jwt-token",
+) -> str:
+    return render_inspection(result, output_format, explain=explain, artifact_uri=artifact_uri)
 
 
 def _run_inspect(args: argparse.Namespace) -> int:
@@ -515,18 +560,54 @@ def _run_inspect(args: argparse.Namespace) -> int:
         )
         include_common = bool(args.common_secrets)
         secrets = _load_secrets(args.secret_file, include_common=include_common)
-        result = inspect_token(token, secrets)
-    except (OSError, ValueError) as exc:
+        result = inspect_token(
+            token,
+            secrets,
+            jwks_path=args.jwks,
+            key_path=args.key,
+            require_asymmetric=args.require_asymmetric,
+            strict=args.strict,
+            expected_typ=args.expected_typ,
+            supported_crit=args.supported_crit,
+            clock_skew=args.clock_skew,
+            include_explanations=args.explain,
+        )
+    except (ConfigurationError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    if _write(_render_inspection(result, args.format), args.output):
+    artifact_uri = str(args.token_file) if args.token_file is not None else "stdin"
+    rendered = _render_inspection(
+        result, args.format, explain=args.explain, artifact_uri=artifact_uri
+    )
+    if _write(rendered, args.output):
         return 1
-    return 2 if result["issues"] else 0
+    verification = result.get("verification")
+    verification_failed = isinstance(verification, dict) and verification.get("status") == "failed"
+    return 2 if (result["issues"] or verification_failed) else 0
+
+
+def _run_rules(args: argparse.Namespace) -> int:
+    return _write(render_rules(args.format), None)
+
+
+def _run_explain(args: argparse.Namespace) -> int:
+    try:
+        rule = get_rule(args.rule_id)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return _write(render_rule_explanation(rule, args.format), None)
 
 
 def run(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return _run_scan(args) if args.command == "scan" else _run_inspect(args)
+    if args.command == "scan":
+        return _run_scan(args)
+    if args.command == "inspect":
+        return _run_inspect(args)
+    if args.command == "rules":
+        return _run_rules(args)
+    return _run_explain(args)
 
 
 def main() -> None:

@@ -1,11 +1,20 @@
-"""Text, JSON, and SARIF report renderers."""
+"""Text, JSON, and SARIF report renderers for active scans and offline inspections."""
 
 from __future__ import annotations
 
 import json
 from typing import Any
 
+from . import __version__
 from .models import ScanReport
+from .rules import RULES
+
+SARIF_LEVEL_MAP = {
+    "critical": "error",
+    "high": "error",
+    "medium": "warning",
+    "low": "note",
+}
 
 
 def render_text(report: ScanReport) -> str:
@@ -90,6 +99,7 @@ def render_sarif(report: ScanReport) -> str:
                 "tool": {
                     "driver": {
                         "name": "jwt-audit",
+                        "version": __version__,
                         "informationUri": "https://github.com/Liam-G/jwt-audit",
                         "rules": list(rules.values()),
                     }
@@ -107,3 +117,130 @@ def render_scan(report: ScanReport, output_format: str) -> str:
     if output_format == "sarif":
         return render_sarif(report)
     return json.dumps(report.as_dict(), indent=2) + "\n"
+
+
+def render_inspection_text(result: dict[str, Any], *, explain: bool = False) -> str:
+    lines = [
+        "jwt-audit offline inspection",
+        f"algorithm: {result['summary']['algorithm']}",
+        f"issues: {result['summary']['issues']}",
+        f"highest severity: {result['summary']['highest_severity']}",
+    ]
+    verification = result.get("verification")
+    if isinstance(verification, dict):
+        lines.append(f"signature verification: {verification['status']} ({verification['source']})")
+        lines.append(f"  {verification['detail']}")
+    for issue in result["issues"]:
+        lines.extend(
+            (
+                "",
+                f"[{issue['severity'].upper()}] {issue['id']} {issue['title']}",
+                f"  {issue['detail']}",
+            )
+        )
+        if explain and issue["id"] in RULES:
+            rule = RULES[issue["id"]]
+            lines.append(f"  references: {', '.join(rule.references)}")
+            lines.append(f"  remediation: {rule.remediation}")
+    return "\n".join(lines) + "\n"
+
+
+def render_inspection_sarif(result: dict[str, Any], *, artifact_uri: str = "jwt-token") -> str:
+    rules: dict[str, dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
+    for issue in result["issues"]:
+        rule_id = issue["id"]
+        rule_def = RULES.get(rule_id)
+        if rule_id not in rules:
+            rules[rule_id] = {
+                "id": rule_id,
+                "name": rule_def.title if rule_def else issue["title"],
+                "shortDescription": {"text": rule_def.title if rule_def else issue["title"]},
+                "fullDescription": {"text": rule_def.summary if rule_def else issue["detail"]},
+                "help": {
+                    "text": (
+                        f"{rule_def.remediation} References: {', '.join(rule_def.references)}."
+                        if rule_def
+                        else issue["detail"]
+                    )
+                },
+            }
+        results.append(
+            {
+                "ruleId": rule_id,
+                "level": SARIF_LEVEL_MAP.get(issue["severity"], "warning"),
+                "message": {"text": f"{issue['title']}: {issue['detail']}"},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": artifact_uri},
+                        }
+                    }
+                ],
+                "properties": {
+                    "severity": issue["severity"],
+                    "algorithm": result["summary"]["algorithm"],
+                },
+            }
+        )
+    verification = result.get("verification")
+    if isinstance(verification, dict) and verification.get("status") == "failed":
+        rule_id = "JWT-SIGNATURE-VERIFICATION"
+        rules[rule_id] = {
+            "id": rule_id,
+            "name": "Offline signature verification failed",
+            "shortDescription": {"text": "Offline signature verification failed"},
+            "help": {
+                "text": (
+                    "Verify that the token was signed with the expected key, algorithm, "
+                    "and key identifier (kid) in the configured JWKS or public key."
+                )
+            },
+        }
+        results.append(
+            {
+                "ruleId": rule_id,
+                "level": "error",
+                "message": {"text": str(verification["detail"])},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": artifact_uri},
+                        }
+                    }
+                ],
+                "properties": verification,
+            }
+        )
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "jwt-audit",
+                        "version": __version__,
+                        "informationUri": "https://github.com/Liam-G/jwt-audit",
+                        "rules": list(rules.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif, indent=2) + "\n"
+
+
+def render_inspection(
+    result: dict[str, Any],
+    output_format: str,
+    *,
+    explain: bool = False,
+    artifact_uri: str = "jwt-token",
+) -> str:
+    if output_format == "json":
+        return json.dumps(result, indent=2) + "\n"
+    if output_format == "sarif":
+        return render_inspection_sarif(result, artifact_uri=artifact_uri)
+    return render_inspection_text(result, explain=explain)

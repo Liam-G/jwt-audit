@@ -25,8 +25,10 @@
 - scans multiple targets concurrently with bounded workers, delay, global rate limiting, retry/backoff, and hard request/runtime caps;
 - caps endpoints and generated candidates, reports truncation, and provides a no-traffic dry run;
 - identifies the matching wordlist line without writing raw secrets or working bearer tokens to reports;
-- inspects JWTs offline for unsigned algorithms, matching HMAC secrets, missing `exp`/`iss`/`aud`, long lifetimes, and sensitive claim names;
-- emits human-readable text, machine-readable JSON, and SARIF 2.1.0.
+- inspects JWTs offline for unsigned algorithms, matching HMAC secrets, missing `exp`/`iss`/`aud`/`jti`, long lifetimes, sensitive claim names, `crit` header compliance, `nbf`/`iat`/`exp` timestamp sanity, weak or disallowed symmetric algorithms, and `typ` header hygiene (`JWT001`–`JWT014`);
+- verifies JWT signatures completely offline against local JWKS JSON files (`--jwks`) or PEM public keys/certificates (`--key`);
+- documents every offline rule with RFC references and remediation via `jwt-audit rules` and `jwt-audit explain <RULE_ID>`;
+- emits human-readable text, machine-readable JSON, and SARIF 2.1.0 for both active scans and offline inspection.
 
 ## Profiles
 
@@ -55,6 +57,12 @@ Development installation:
 
 ```bash
 python -m pip install -e '.[dev]'
+```
+
+Offline asymmetric signature verification (`RS*`, `PS*`, `ES*`, `EdDSA` with `--jwks` or `--key`) uses the optional `asymmetric` extra:
+
+```bash
+python -m pip install 'jwt-audit[asymmetric]'
 ```
 
 JSON inputs work with the base installation. YAML OpenAPI and payload files require
@@ -178,7 +186,68 @@ jwt-audit inspect --token-file token.txt --common-secrets
 printf '%s' "$JWT_TO_INSPECT" | jwt-audit inspect --format json
 ```
 
+Verify a token's signature, `kid`, and algorithm offline against a local JWKS or PEM public key, enforce asymmetric algorithms and strict `typ` hygiene, and emit SARIF 2.1.0:
+
+```bash
+jwt-audit inspect \
+  --token-file token.txt \
+  --jwks jwks.json \
+  --require-asymmetric \
+  --strict \
+  --expected-typ at+jwt \
+  --explain \
+  --format sarif \
+  --output jwt-audit.sarif
+```
+
+Verify against a standalone PEM public key or X.509 certificate:
+
+```bash
+jwt-audit inspect --token-file token.txt --key public-key.pem
+```
+
+Browse the built-in offline rule catalog (`JWT001`–`JWT014`) with RFC references and remediation advice:
+
+```bash
+jwt-audit rules
+jwt-audit explain JWT011
+jwt-audit explain JWT014 --format json
+```
+
+| Rule | Severity | Description | Primary reference |
+|---|---|---|---|
+| `JWT001` | Critical | Unsigned JWT (`alg=none`) | RFC 7515 §3.1, RFC 8725 §3.2 |
+| `JWT002` | Medium | Missing `exp` claim | RFC 7519 §4.1.4 |
+| `JWT003` | Medium | Token lifetime exceeds 24 hours | RFC 7519 §4.1.4 |
+| `JWT004` | Low | Missing `iss` claim | RFC 7519 §4.1.1 |
+| `JWT005` | Low | Missing `aud` claim | RFC 7519 §4.1.3 |
+| `JWT006` | High | Sensitive claim names in payload | RFC 7519 §11 |
+| `JWT007` | Critical | Candidate HMAC secret matched | RFC 7518 §3.2 |
+| `JWT008` | High | Remote key reference (`jku`/`x5u`) | RFC 7515 §4.1.2/§4.1.5 |
+| `JWT009` | High | Embedded verification key (`jwk`) | RFC 7515 §4.1.3 |
+| `JWT010` | High | Suspicious `kid` header characters | RFC 7515 §4.1.4 |
+| `JWT011` | High | Invalid, empty, or unsupported `crit` header | RFC 7515 §4.1.11 |
+| `JWT012` | Medium | Inconsistent `iat`/`nbf`/`exp` timestamps | RFC 7519 §4.1.4–4.1.6 |
+| `JWT013` | Low–High | Missing `jti`, weak/deprecated alg, or symmetric alg under `--require-asymmetric` | RFC 7519 §4.1.7, RFC 8725 §3.1 |
+| `JWT014` | Low–Medium | Missing (in `--strict`), malformed, or mismatched `typ` header | RFC 7515 §4.1.9, RFC 9068 §2.1 |
+
 Offline inspection performs no network requests.
+
+## GitHub Action (CI/CD)
+
+Use the composite action in CI to inspect test or fixture JWTs offline and upload SARIF 2.1.0 findings to GitHub Code Scanning:
+
+```yaml
+- name: Audit JWT offline
+  uses: Liam-G/jwt-audit@v0.4.0
+  with:
+    token-file: fixtures/sample.jwt
+    jwks: fixtures/jwks.json
+    require-asymmetric: "true"
+    strict: "true"
+    expected-typ: at+jwt
+    sarif-output: jwt-audit.sarif
+```
 
 ## How active confirmation works
 
@@ -220,10 +289,18 @@ sudo apt install build-essential devscripts debhelper dh-python \
   python3-jwt python3-requests python3-yaml python3-pytest python3-pytest-cov
 
 dpkg-buildpackage -us -uc -b
-lintian ../jwt-audit_0.3.0-1_all.deb
+lintian ../jwt-audit_0.4.0-1_all.deb
 ```
 
-For distribution submission, create and sign a tagged upstream release, generate `jwt-audit_0.3.0.orig.tar.gz`, build with `sbuild`, run `lintian` and `autopkgtest`, and maintain distribution-specific packaging branches. Kali and Parrot both follow Debian source-package workflows; their maintainers make the final repository and section decisions.
+For distribution submission, create and sign a tagged upstream release, generate `jwt-audit_0.4.0.orig.tar.gz`, build with `sbuild`, run `lintian` and `autopkgtest`, and maintain distribution-specific packaging branches. Kali and Parrot both follow Debian source-package workflows; their maintainers make the final repository and section decisions.
+
+## Webcracy Auth Audit Suite
+
+`jwt-audit` is part of the Webcracy open-source authentication auditing suite:
+
+- **[jwt-audit](https://github.com/Liam-G/jwt-audit)** — Active and offline JSON Web Token security auditor (`JWT001`–`JWT014`, offline JWKS/PEM verification, SARIF 2.1.0).
+- **[oidc-audit](https://github.com/Liam-G/oidc-audit)** — OpenID Connect discovery, provider metadata, and protocol hygiene auditor.
+- **[webauthn-audit](https://github.com/Liam-G/webauthn-audit)** — WebAuthn / FIDO2 passkey configuration and artifact auditor.
 
 ## Project
 

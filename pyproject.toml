@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jwt-audit"
-version = "0.3.0"
+version = "0.4.0"
 description = "Authorization-first active and offline JWT security auditor"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,7 +28,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+asymmetric = [
+  "cryptography>=42",
+]
 dev = [
+  "cryptography>=42",
   "mypy>=1.13,<3",
   "pytest>=8.3,<10",
   "pytest-cov>=6,<8",
@@ -52,23 +56,13 @@ exclude = [
   "/.pytest_cache",
   "/.ruff_cache",
   "/.venv",
-  "/[0-9]*.txt",
-  "/jwt_success*.txt",
-  "/*_domains.txt",
-  "/*_ips.txt",
-  "/read_configs.py",
-  "/test.txt",
-  "/test_*.py",
-  "/urls.txt",
-  "/jwt-audit-initial.bundle",
-  "/*.patch",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/jwt_audit"]
 
 [tool.pytest.ini_options]
-addopts = "--strict-markers --cov=jwt_audit --cov-report=term-missing --cov-fail-under=85"
+addopts = "--strict-markers --cov=jwt_audit --cov-report=term-missing --cov-fail-under=90"
 testpaths = ["tests"]
 filterwarnings = [
   "ignore:The HMAC key is .*:jwt.warnings.InsecureKeyLengthWarning",
@@ -77,11 +71,12 @@ filterwarnings = [
 [tool.ruff]
 line-length = 100
 target-version = "py310"
-extend-exclude = ["read_configs.py", "test_[aj]*.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]
-ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
 
 [tool.mypy]
 python_version = "3.10"
