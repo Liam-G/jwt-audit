@@ -29,3 +29,15 @@ jobs:
       - run: jwt-audit --version && jwt-audit --help
       - run: python -m pip install build && python -m build
 
+  # The base install has no cryptography; every other job installs it through the dev extra.
+  without-cryptography:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . pytest
+      - run: python -c "import importlib.util as u, sys; sys.exit(u.find_spec('cryptography') is not None)"
+      - run: python -m pytest -o addopts=--strict-markers
+

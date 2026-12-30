@@ -4,14 +4,10 @@ import base64
 import datetime
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import jwt
 import pytest
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
-from cryptography.x509.oid import NameOID
 
 from jwt_audit import inspector
 from jwt_audit.inspector import inspect_token
@@ -23,6 +19,9 @@ from jwt_audit.rules import (
     render_rules,
 )
 from jwt_audit.tokens import SecretCandidate, encode_unsigned
+
+if TYPE_CHECKING:
+    from cryptography.hazmat.primitives.asymmetric import rsa
 
 
 def _make_raw_jwt(header: dict[str, Any], payload: dict[str, Any], sig: str = "sig") -> str:
@@ -46,6 +45,9 @@ def _clean_payload(now: int = 1_700_000_000) -> dict[str, Any]:
 
 
 def _generate_rsa_pair() -> tuple[rsa.RSAPrivateKey, bytes, dict[str, Any]]:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public_pem = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,
@@ -59,6 +61,10 @@ def _generate_rsa_pair() -> tuple[rsa.RSAPrivateKey, bytes, dict[str, Any]]:
 
 
 def _generate_self_signed_cert(private_key: rsa.RSAPrivateKey) -> bytes:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.x509.oid import NameOID
+
     subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "jwt-audit.test")])
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
@@ -77,7 +83,7 @@ def _generate_self_signed_cert(private_key: rsa.RSAPrivateKey) -> bytes:
 def test_inspector_finds_unsigned_missing_claims() -> None:
     result = inspect_token(encode_unsigned({"sub": "admin"}))
     identifiers = {issue["id"] for issue in result["issues"]}
-    assert {"JWT001", "JWT002", "JWT004", "JWT005", "JWT013"}.issubset(identifiers)
+    assert {"JWT001", "JWT002", "JWT004", "JWT005"}.issubset(identifiers)
 
 
 def test_inspector_clean_token_has_zero_issues() -> None:
@@ -196,9 +202,9 @@ def test_jwt013_weak_algorithm_asymmetric_and_jti() -> None:
         i["id"] == "JWT013" and "--require-asymmetric" in i["detail"] for i in res_sym["issues"]
     )
 
-    # Blank jti flagged
+    # Blank jti flagged in strict mode
     blank_jti = {**payload, "jti": "   "}
-    res_jti = inspect_token(_make_raw_jwt({"alg": "RS256"}, blank_jti), now=now)
+    res_jti = inspect_token(_make_raw_jwt({"alg": "RS256"}, blank_jti), strict=True, now=now)
     assert any(i["id"] == "JWT013" and "jti" in i["detail"] for i in res_jti["issues"])
 
 
@@ -253,6 +259,9 @@ def test_jwt014_typ_header_checks() -> None:
 
 
 def test_offline_jwks_verification_rsa_ec_oct_and_failures(tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives.asymmetric import ec
+
     now = 1_700_000_000
     payload = _clean_payload(now)
     rsa_priv, _, rsa_jwk = _generate_rsa_pair()
@@ -350,6 +359,7 @@ def test_offline_jwks_verification_rsa_ec_oct_and_failures(tmp_path: Path) -> No
 
 
 def test_offline_key_file_verification_and_guards(tmp_path: Path, monkeypatch: Any) -> None:
+    pytest.importorskip("cryptography")
     now = 1_700_000_000
     payload = _clean_payload(now)
     rsa_priv, public_pem, _ = _generate_rsa_pair()

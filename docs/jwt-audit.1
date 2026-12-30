@@ -1,4 +1,4 @@
-.TH JWT-AUDIT 1 "December 2026" "jwt-audit 0.4.0" "Security Tools"
+.TH JWT-AUDIT 1 "December 2026" "jwt-audit 0.4.1" "Security Tools"
 .SH NAME
 jwt-audit \- active and offline JSON Web Token security auditor
 .SH SYNOPSIS
@@ -108,8 +108,14 @@ jwt-audit scan --target https://lab.example.test --profile deep \
 jwt-audit inspect --token-file token.txt --common-secrets
 .fi
 .SH EXIT STATUS
-0 means no finding, 1 means an operational error, and 2 means one or more
-findings were produced.
+0 means no finding, 1 means a usage, configuration, or operational error, and 2
+means one or more findings were produced. For
+.BR inspect ,
+2 also means that a signature verification requested with
+.B --jwks
+or
+.B --key
+did not succeed, including when it could not be carried out.
 .SH AUTHORIZATION
 Active scanning must only be performed on systems the operator owns or has
 explicit permission to test.

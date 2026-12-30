@@ -7,6 +7,7 @@ Build-Depends:
  dh-sequence-python3,
  pybuild-plugin-pyproject,
  python3-all,
+ python3-cryptography,
  python3-hatchling,
  python3-jwt,
  python3-pytest,
@@ -27,6 +28,8 @@ Depends:
  python3-jwt,
  python3-requests,
  python3-yaml,
+Recommends:
+ python3-cryptography,
 Description: active and offline JSON Web Token security auditor
  jwt-audit discovers protected HTTP endpoints and checks whether they accept
  unsigned JWTs or tokens signed with weak HMAC candidate secrets. It also

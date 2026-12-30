@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jwt-audit"
-version = "0.4.0"
+version = "0.4.1"
 description = "Authorization-first active and offline JWT security auditor"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -65,7 +65,8 @@ packages = ["src/jwt_audit"]
 addopts = "--strict-markers --cov=jwt_audit --cov-report=term-missing --cov-fail-under=90"
 testpaths = ["tests"]
 filterwarnings = [
-  "ignore:The HMAC key is .*:jwt.warnings.InsecureKeyLengthWarning",
+  # By message only: the warning class does not exist in PyJWT 2.9, the oldest supported version.
+  "ignore:The HMAC key is ",
 ]
 
 [tool.ruff]
@@ -76,7 +77,7 @@ target-version = "py310"
 select = ["E", "F", "I", "B", "UP", "S"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101"]
+"tests/*" = ["S101", "S603"]
 
 [tool.mypy]
 python_version = "3.10"

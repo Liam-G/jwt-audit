@@ -25,7 +25,7 @@ inputs:
     required: false
     default: "false"
   strict:
-    description: Enable strict typ header validation under JWT014 (true or false)
+    description: Also require jti (JWT013) and a registered typ header (JWT014) (true or false)
     required: false
     default: "false"
   expected-typ:
@@ -42,7 +42,9 @@ inputs:
     default: "true"
 outputs:
   exit-code:
-    description: Exit status from jwt-audit inspect (0 clean, 1 error, 2 findings)
+    description: >-
+      Exit status from jwt-audit inspect (0 clean, 1 error, 2 findings or a requested
+      signature verification that did not succeed)
     value: ${{ steps.inspect.outputs.exit-code }}
   sarif-file:
     description: Path to the generated SARIF report
@@ -64,7 +66,16 @@ runs:
         JWT_STRICT: ${{ inputs.strict }}
         JWT_EXPECTED_TYP: ${{ inputs.expected-typ }}
         JWT_SARIF_OUTPUT: ${{ inputs.sarif-output }}
+        JWT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
+        # A typo such as "True" must not silently switch a check off.
+        for value in "$JWT_COMMON_SECRETS" "$JWT_REQUIRE_ASYMMETRIC" "$JWT_STRICT" "$JWT_UPLOAD_SARIF"; do
+          if [ "$value" != "true" ] && [ "$value" != "false" ]; then
+            echo "::error::common-secrets, require-asymmetric, strict and upload-sarif must be true or false, not '$value'"
+            echo "exit-code=1" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+        done
         args=(inspect --token-file "$JWT_TOKEN_FILE" --format sarif --output "$JWT_SARIF_OUTPUT")
         if [ -n "$JWT_JWKS" ]; then
           args+=(--jwks "$JWT_JWKS")
@@ -92,8 +103,11 @@ runs:
         inspect_exit=$?
         set -e
         echo "exit-code=$inspect_exit" >> "$GITHUB_OUTPUT"
+        if [ "$inspect_exit" -eq 0 ] || [ "$inspect_exit" -eq 2 ]; then
+          echo "sarif-ready=true" >> "$GITHUB_OUTPUT"
+        fi
     - uses: github/codeql-action/upload-sarif@v4
-      if: always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif-output) != ''
+      if: always() && inputs.upload-sarif == 'true' && steps.inspect.outputs.sarif-ready == 'true'
       with:
         sarif_file: ${{ inputs.sarif-output }}
         category: jwt-audit

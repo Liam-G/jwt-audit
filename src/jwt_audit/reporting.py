@@ -17,6 +17,24 @@ SARIF_LEVEL_MAP = {
 }
 
 
+def _printable(text: str) -> str:
+    """Escape control, bidirectional, and surrogate characters taken from an untrusted token."""
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+
+
+def _artifact_location(uri: str) -> dict[str, Any]:
+    # GitHub code scanning lists region.startLine as required.
+    return {
+        "physicalLocation": {
+            "artifactLocation": {"uri": uri},
+            "region": {"startLine": 1},
+        }
+    }
+
+
 def render_text(report: ScanReport) -> str:
     lines = [
         "jwt-audit scan report",
@@ -142,7 +160,7 @@ def render_inspection_text(result: dict[str, Any], *, explain: bool = False) -> 
             rule = RULES[issue["id"]]
             lines.append(f"  references: {', '.join(rule.references)}")
             lines.append(f"  remediation: {rule.remediation}")
-    return "\n".join(lines) + "\n"
+    return "\n".join(_printable(line) for line in lines) + "\n"
 
 
 def render_inspection_sarif(result: dict[str, Any], *, artifact_uri: str = "jwt-token") -> str:
@@ -170,13 +188,7 @@ def render_inspection_sarif(result: dict[str, Any], *, artifact_uri: str = "jwt-
                 "ruleId": rule_id,
                 "level": SARIF_LEVEL_MAP.get(issue["severity"], "warning"),
                 "message": {"text": f"{issue['title']}: {issue['detail']}"},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": artifact_uri},
-                        }
-                    }
-                ],
+                "locations": [_artifact_location(artifact_uri)],
                 "properties": {
                     "severity": issue["severity"],
                     "algorithm": result["summary"]["algorithm"],
@@ -184,16 +196,18 @@ def render_inspection_sarif(result: dict[str, Any], *, artifact_uri: str = "jwt-
             }
         )
     verification = result.get("verification")
-    if isinstance(verification, dict) and verification.get("status") == "failed":
+    if isinstance(verification, dict) and verification["status"] != "verified":
         rule_id = "JWT-SIGNATURE-VERIFICATION"
         rules[rule_id] = {
             "id": rule_id,
-            "name": "Offline signature verification failed",
-            "shortDescription": {"text": "Offline signature verification failed"},
+            "name": "Requested signature verification did not succeed",
+            "shortDescription": {"text": "Requested signature verification did not succeed"},
             "help": {
                 "text": (
                     "Verify that the token was signed with the expected key, algorithm, "
-                    "and key identifier (kid) in the configured JWKS or public key."
+                    "and key identifier (kid) in the configured JWKS or public key. The "
+                    "statuses 'unavailable' and 'unsupported' mean the signature was not "
+                    "checked at all."
                 )
             },
         }
@@ -202,13 +216,7 @@ def render_inspection_sarif(result: dict[str, Any], *, artifact_uri: str = "jwt-
                 "ruleId": rule_id,
                 "level": "error",
                 "message": {"text": str(verification["detail"])},
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": artifact_uri},
-                        }
-                    }
-                ],
+                "locations": [_artifact_location(artifact_uri)],
                 "properties": verification,
             }
         )

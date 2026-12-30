@@ -114,8 +114,6 @@ class Scanner:
             session=session,
             sleeper=sleeper,
         )
-        self.timeout = timeout
-        self.delay = delay
         self.rate = rate
         self.retries = retries
         self.backoff = backoff
@@ -133,6 +131,23 @@ class Scanner:
             dict.fromkeys((*DEFAULT_DENIAL_PATTERNS, *(p.lower() for p in denial_patterns)))
         )
         self._progress = progress or (lambda _: None)
+
+    # The transport reads these on every request, so changing them after construction takes effect.
+    @property
+    def timeout(self) -> float:
+        return self._transport.timeout
+
+    @timeout.setter
+    def timeout(self, value: float) -> None:
+        self._transport.timeout = value
+
+    @property
+    def delay(self) -> float:
+        return self._transport.delay
+
+    @delay.setter
+    def delay(self, value: float) -> None:
+        self._transport.delay = value
 
     @property
     def requests_sent(self) -> int:

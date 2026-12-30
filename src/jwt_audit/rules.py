@@ -150,7 +150,7 @@ _RULE_LIST: tuple[RuleDefinition, ...] = (
         default_severity="high",
         summary=(
             "The kid header contains path traversal or quoting characters that may target "
-            "filesystem or database key lookups."
+            "filesystem or database key lookups, or it is not a string."
         ),
         references=("RFC 7515 §4.1.4", "OWASP JWT Cheat Sheet"),
         remediation=(
@@ -178,8 +178,8 @@ _RULE_LIST: tuple[RuleDefinition, ...] = (
         title="Inconsistent timestamp claims",
         default_severity="medium",
         summary=(
-            "Temporal claims (iat, nbf, exp) are inconsistent, such as a future iat beyond "
-            "clock skew or exp <= nbf / exp <= iat."
+            "Temporal claims (iat, nbf, exp) are not finite JSON numbers or are inconsistent, "
+            "such as a future iat beyond clock skew or exp <= nbf / exp <= iat."
         ),
         references=("RFC 7519 §4.1.4", "RFC 7519 §4.1.5", "RFC 7519 §4.1.6", "RFC 8725 §3.11"),
         remediation=(
@@ -192,9 +192,9 @@ _RULE_LIST: tuple[RuleDefinition, ...] = (
         title="Missing jti or weak/disallowed algorithm",
         default_severity="medium",
         summary=(
-            "The token omits the jti unique identifier claim, uses a weak/deprecated "
-            "algorithm (such as RS1/HS1), or uses symmetric HS* when asymmetric signing "
-            "is required."
+            "The token uses a weak/deprecated algorithm (such as RS1/HS1), uses symmetric "
+            "HS* when asymmetric signing is required, or, in strict mode only, omits the "
+            "optional jti unique identifier claim."
         ),
         references=("RFC 7519 §4.1.7", "RFC 7518 §3.1", "RFC 8725 §3.1"),
         remediation=(
