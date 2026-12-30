@@ -452,3 +452,16 @@ def test_usage_errors_exit_one(arguments: list[str], capsys: Any) -> None:
         cli.run(arguments)
     assert caught.value.code == 1
     assert "error:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "header", [{}, {"alg": ""}, {"alg": None}, {"alg": ["HS256"]}, {"alg": " None "}]
+)
+def test_token_without_a_usable_algorithm_is_unsigned(header: dict[str, Any]) -> None:
+    result = inspect_token(make_token(header, CLEAN, hs256(HMAC_KEY)), now=NOW)
+    assert issue_ids(result) == ["JWT001"]
+
+
+def test_token_with_an_empty_signature_is_unsigned() -> None:
+    result = inspect_token(make_token({"alg": "RS256"}, CLEAN, lambda _: b""), now=NOW)
+    assert issue_ids(result) == ["JWT001"]

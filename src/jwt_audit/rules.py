@@ -33,7 +33,8 @@ _RULE_LIST: tuple[RuleDefinition, ...] = (
         title="Unsigned JWT",
         default_severity="critical",
         summary=(
-            "The JOSE header selects alg=none, meaning the token has no cryptographic signature."
+            "The JOSE header selects alg=none or names no algorithm, or the signature is empty: "
+            "the token has no cryptographic signature."
         ),
         references=("RFC 7515 §3.1", "RFC 8725 §3.2"),
         remediation=(

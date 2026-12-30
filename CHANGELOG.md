@@ -31,6 +31,7 @@ was never tagged or published, so 0.4.1 is the first release that contains eithe
   only PEM was refused. An empty HMAC key is now refused too.
 - Private keys, malformed `oct` JWKs, hostile certificates, deeply nested JSON, and very large
   numbers caused tracebacks. One unusable JWKS entry no longer prevents the others from being tried.
+- A token without a usable `alg`, or with an empty signature, was not reported. It is now `JWT001`.
 - Token segments that are not unpadded base64url, and the literals `NaN` and `Infinity`, were
   accepted. They are now rejected as invalid input, in the signature as well.
 - `iat`, `nbf`, and `exp` values that are not finite numbers were ignored. They are now `JWT012`.
@@ -54,7 +55,7 @@ was never tagged or published, so 0.4.1 is the first release that contains eithe
   findings exist. This applies to every subcommand.
 - The release workflow creates the GitHub Release with `SHA256SUMS` first. Publishing to PyPI is a
   separate job that runs only when the repository variable `PYPI_PUBLISH` is `true`, or later by
-  hand for an existing tag.
+  hand for an existing tag. Both upload only files built from the tag in the same run.
 
 ## 0.4.0 - 2026-12-29
 

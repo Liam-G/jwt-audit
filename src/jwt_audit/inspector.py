@@ -660,14 +660,22 @@ def inspect_token(
     except OverflowError:
         raise ValueError("clock_skew is too large") from None
     issues: list[dict[str, Any]] = []
-    algorithm = str(header.get("alg", ""))
-    if algorithm.lower() == "none":
+    raw_algorithm = header.get("alg", "")
+    algorithm = str(raw_algorithm)
+    unsigned = None
+    if algorithm.strip().lower() == "none":
+        unsigned = "The header selects alg=none."
+    elif not isinstance(raw_algorithm, str) or not algorithm.strip():
+        unsigned = "The header does not name a signing algorithm."
+    elif not signature:
+        unsigned = "The signature is empty."
+    if unsigned is not None:
         issues.append(
             _issue(
                 "JWT001",
                 "Unsigned JWT",
                 "critical",
-                "The header selects alg=none.",
+                unsigned,
                 include_explanations=include_explanations,
             )
         )

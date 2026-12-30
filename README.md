@@ -216,7 +216,7 @@ jwt-audit explain JWT014 --format json
 
 | Rule | Severity | Description | Primary reference |
 |---|---|---|---|
-| `JWT001` | Critical | Unsigned JWT (`alg=none`) | RFC 7515 §3.1, RFC 8725 §3.2 |
+| `JWT001` | Critical | Unsigned JWT (`alg=none`, no usable `alg`, or an empty signature) | RFC 7515 §3.1, RFC 8725 §3.2 |
 | `JWT002` | Medium | Missing `exp` claim | RFC 7519 §4.1.4 |
 | `JWT003` | Medium | Token lifetime exceeds 24 hours | RFC 7519 §4.1.4 |
 | `JWT004` | Low | Missing `iss` claim | RFC 7519 §4.1.1 |
