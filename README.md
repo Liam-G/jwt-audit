@@ -45,15 +45,15 @@ class is proven.
 
 ## Installation
 
-Python 3.10 or newer:
+Python 3.10 or newer. The package is not on PyPI yet; install it from the release tag:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install .
+python -m pip install "git+https://github.com/Liam-G/jwt-audit@v0.4.1"
 ```
 
-Development installation:
+Development installation, in a source checkout:
 
 ```bash
 python -m pip install -e '.[dev]'
@@ -62,7 +62,7 @@ python -m pip install -e '.[dev]'
 Offline asymmetric signature verification (`RS*`, `PS*`, `ES*`, `EdDSA` with `--jwks` or `--key`) uses the optional `asymmetric` extra:
 
 ```bash
-python -m pip install '.[asymmetric]'
+python -m pip install "jwt-audit[asymmetric] @ git+https://github.com/Liam-G/jwt-audit@v0.4.1"
 ```
 
 JSON inputs work with the base installation. YAML OpenAPI and payload files require

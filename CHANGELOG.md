@@ -2,6 +2,12 @@
 
 All notable changes are documented here. This project follows semantic versioning.
 
+## Unreleased
+
+- The message about the missing optional dependency suggested installing the extra of this
+  package, which is not on PyPI. It now names `cryptography` itself.
+- Release files carry a build provenance attestation (`gh attestation verify`).
+
 ## 0.4.1 - 2026-12-30
 
 This release corrects the offline inspection and release tooling written for 0.4.0. Version 0.4.0

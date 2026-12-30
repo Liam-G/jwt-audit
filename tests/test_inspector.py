@@ -419,11 +419,11 @@ def test_offline_key_file_verification_and_guards(tmp_path: Path, monkeypatch: A
     monkeypatch.setattr(inspector, "jwt_has_crypto", False)
     unavail_key = inspect_token(rsa_token, key_path=pem_path, now=now)
     assert unavail_key["verification"]["status"] == "unavailable"
-    assert "jwt-audit[asymmetric]" in unavail_key["verification"]["detail"]
+    assert "pip install 'cryptography>=42'" in unavail_key["verification"]["detail"]
 
     unavail_jwks = inspect_token(rsa_token, jwks_path=jwks_path, now=now)
     assert unavail_jwks["verification"]["status"] == "unavailable"
-    assert "jwt-audit[asymmetric]" in unavail_jwks["verification"]["detail"]
+    assert "pip install 'cryptography>=42'" in unavail_jwks["verification"]["detail"]
 
 
 def test_rules_catalog_and_explanations() -> None:
