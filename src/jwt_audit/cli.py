@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import jwt
 import requests
@@ -36,6 +36,14 @@ from .tokens import (
 AUTHORIZATION_ACK = "I_HAVE_AUTHORIZATION"
 
 
+class _ArgumentParser(argparse.ArgumentParser):
+    """Exit 1 on usage errors: argparse uses 2, which here means that issues were found."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: error: {message}\n")
+
+
 def _add_secret_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--secret-file",
@@ -51,7 +59,7 @@ def _add_secret_options(parser: argparse.ArgumentParser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="jwt-audit",
         description="Authorization-first JWT implementation auditor.",
     )
@@ -208,7 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.add_argument(
         "--strict",
         action="store_true",
-        help="Enable strict typ header validation (JWT014)",
+        help="Also require jti (JWT013) and a registered typ header (JWT014)",
     )
     inspect.add_argument(
         "--expected-typ",
@@ -582,8 +590,8 @@ def _run_inspect(args: argparse.Namespace) -> int:
     if _write(rendered, args.output):
         return 1
     verification = result.get("verification")
-    verification_failed = isinstance(verification, dict) and verification.get("status") == "failed"
-    return 2 if (result["issues"] or verification_failed) else 0
+    not_verified = verification is not None and verification["status"] != "verified"
+    return 2 if result["issues"] or not_verified else 0
 
 
 def _run_rules(args: argparse.Namespace) -> int:

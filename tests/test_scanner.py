@@ -482,3 +482,15 @@ def test_candidate_cap_is_reported() -> None:
         profile="safe",
     )
     assert "candidate set truncated" in report.notes[0]
+
+
+def test_delay_and_timeout_can_be_changed_after_construction() -> None:
+    session = FakeSession([FakeResponse(200)])
+    slept: list[float] = []
+    scanner = Scanner(session=session, delay=0.25, sleeper=slept.append)  # type: ignore[arg-type]
+    scanner.delay = 0
+    scanner.timeout = 99
+    scanner._request(session, "GET", "https://example.test/me")  # type: ignore[arg-type]
+    assert slept == []
+    assert session.calls[0][2]["timeout"] == 99
+    assert (scanner.delay, scanner.timeout) == (0, 99)

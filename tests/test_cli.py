@@ -7,8 +7,6 @@ from typing import Any
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 
 from jwt_audit import cli
 from jwt_audit.models import Finding, ScanReport
@@ -347,6 +345,10 @@ def test_inspect_command_reads_token_file_and_stdin(
 
 
 def test_inspect_command_with_jwks_key_and_sarif(tmp_path: Path, capsys: Any) -> None:
+    pytest.importorskip("cryptography")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public_pem = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,

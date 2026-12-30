@@ -25,7 +25,7 @@
 - scans multiple targets concurrently with bounded workers, delay, global rate limiting, retry/backoff, and hard request/runtime caps;
 - caps endpoints and generated candidates, reports truncation, and provides a no-traffic dry run;
 - identifies the matching wordlist line without writing raw secrets or working bearer tokens to reports;
-- inspects JWTs offline for unsigned algorithms, matching HMAC secrets, missing `exp`/`iss`/`aud`/`jti`, long lifetimes, sensitive claim names, `crit` header compliance, `nbf`/`iat`/`exp` timestamp sanity, weak or disallowed symmetric algorithms, and `typ` header hygiene (`JWT001`–`JWT014`);
+- inspects JWTs offline for unsigned algorithms, matching HMAC secrets, missing `exp`/`iss`/`aud` (and `jti` with `--strict`), long lifetimes, sensitive claim names, `crit` header compliance, `nbf`/`iat`/`exp` timestamp sanity, weak or disallowed symmetric algorithms, and `typ` header hygiene (`JWT001`–`JWT014`);
 - verifies JWT signatures completely offline against local JWKS JSON files (`--jwks`) or PEM public keys/certificates (`--key`);
 - documents every offline rule with RFC references and remediation via `jwt-audit rules` and `jwt-audit explain <RULE_ID>`;
 - emits human-readable text, machine-readable JSON, and SARIF 2.1.0 for both active scans and offline inspection.
@@ -62,7 +62,7 @@ python -m pip install -e '.[dev]'
 Offline asymmetric signature verification (`RS*`, `PS*`, `ES*`, `EdDSA` with `--jwks` or `--key`) uses the optional `asymmetric` extra:
 
 ```bash
-python -m pip install 'jwt-audit[asymmetric]'
+python -m pip install '.[asymmetric]'
 ```
 
 JSON inputs work with the base installation. YAML OpenAPI and payload files require
@@ -175,7 +175,7 @@ Use `--deny-pattern` for applications that return a custom denial message with s
 
 For authenticated staging gateways and interception workflows, use repeated `--header NAME:VALUE`, `--proxy`, or `--token-cookie NAME`. TLS verification remains enabled unless `--no-verify-tls` is explicitly selected. Custom `Authorization` headers are rejected because that header is reserved for bearer candidates; use static cookies or another gateway header for surrounding authentication.
 
-Exit status is `0` when no finding is confirmed, `2` when findings exist, and `1` for configuration or operational errors.
+Exit status is `0` when no finding is confirmed, `2` when findings exist, and `1` for usage, configuration, or operational errors.
 
 ## Offline inspection
 
@@ -216,7 +216,7 @@ jwt-audit explain JWT014 --format json
 
 | Rule | Severity | Description | Primary reference |
 |---|---|---|---|
-| `JWT001` | Critical | Unsigned JWT (`alg=none`) | RFC 7515 §3.1, RFC 8725 §3.2 |
+| `JWT001` | Critical | Unsigned JWT (`alg=none`, no usable `alg`, or an empty signature) | RFC 7515 §3.1, RFC 8725 §3.2 |
 | `JWT002` | Medium | Missing `exp` claim | RFC 7519 §4.1.4 |
 | `JWT003` | Medium | Token lifetime exceeds 24 hours | RFC 7519 §4.1.4 |
 | `JWT004` | Low | Missing `iss` claim | RFC 7519 §4.1.1 |
@@ -225,13 +225,26 @@ jwt-audit explain JWT014 --format json
 | `JWT007` | Critical | Candidate HMAC secret matched | RFC 7518 §3.2 |
 | `JWT008` | High | Remote key reference (`jku`/`x5u`) | RFC 7515 §4.1.2/§4.1.5 |
 | `JWT009` | High | Embedded verification key (`jwk`) | RFC 7515 §4.1.3 |
-| `JWT010` | High | Suspicious `kid` header characters | RFC 7515 §4.1.4 |
+| `JWT010` | Medium–High | Suspicious `kid` header characters or a non-string `kid` | RFC 7515 §4.1.4 |
 | `JWT011` | High | Invalid, empty, or unsupported `crit` header | RFC 7515 §4.1.11 |
-| `JWT012` | Medium | Inconsistent `iat`/`nbf`/`exp` timestamps | RFC 7519 §4.1.4–4.1.6 |
-| `JWT013` | Low–High | Missing `jti`, weak/deprecated alg, or symmetric alg under `--require-asymmetric` | RFC 7519 §4.1.7, RFC 8725 §3.1 |
-| `JWT014` | Low–Medium | Missing (in `--strict`), malformed, or mismatched `typ` header | RFC 7515 §4.1.9, RFC 9068 §2.1 |
+| `JWT012` | Medium | Non-numeric or inconsistent `iat`/`nbf`/`exp` timestamps | RFC 7519 §4.1.4–4.1.6 |
+| `JWT013` | Low–High | Weak/deprecated alg, symmetric alg under `--require-asymmetric`, or missing `jti` (in `--strict`) | RFC 7519 §4.1.7, RFC 8725 §3.1 |
+| `JWT014` | Low–Medium | Missing or unregistered (in `--strict`), malformed, or mismatched `typ` header | RFC 7515 §4.1.9, RFC 9068 §2.1 |
 
 Offline inspection performs no network requests.
+
+`--jwks` and `--key` check the signature only; claims and header policy are reported separately as `JWT001`–`JWT014`. The result has one of these statuses:
+
+| Status | Meaning |
+|---|---|
+| `verified` | The signature verifies with the supplied key |
+| `failed` | The signature does not verify, or no supplied key fits the token's `alg` and `kid` |
+| `unsupported` | `jwt-audit` cannot verify this `alg`; the signature was not checked |
+| `unavailable` | The `asymmetric` extra is not installed; the signature was not checked |
+
+Supported algorithms are `HS256/384/512`, `RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `ES256K`, and `EdDSA`. Each `ES*` algorithm accepts only keys on its own curve. `HS*` tokens are never checked against a public key, private key, or certificate.
+
+Exit status is `0` when there are no issues and any requested verification is `verified`, `2` when there are issues or a requested verification has any other status, and `1` for usage, configuration, or operational errors.
 
 ## GitHub Action (CI/CD)
 
@@ -239,7 +252,7 @@ Use the composite action in CI to inspect test or fixture JWTs offline and uploa
 
 ```yaml
 - name: Audit JWT offline
-  uses: Liam-G/jwt-audit@v0.4.0
+  uses: Liam-G/jwt-audit@v0.4.1
   with:
     token-file: fixtures/sample.jwt
     jwks: fixtures/jwks.json
@@ -286,13 +299,14 @@ The repository includes Debian source-package metadata, a manual page, and an au
 ```bash
 sudo apt install build-essential devscripts debhelper dh-python \
   pybuild-plugin-pyproject python3-all python3-hatchling \
-  python3-jwt python3-requests python3-yaml python3-pytest python3-pytest-cov
+  python3-cryptography python3-jwt python3-requests python3-yaml \
+  python3-pytest python3-pytest-cov
 
 dpkg-buildpackage -us -uc -b
-lintian ../jwt-audit_0.4.0-1_all.deb
+lintian ../jwt-audit_0.4.1-1_all.deb
 ```
 
-For distribution submission, create and sign a tagged upstream release, generate `jwt-audit_0.4.0.orig.tar.gz`, build with `sbuild`, run `lintian` and `autopkgtest`, and maintain distribution-specific packaging branches. Kali and Parrot both follow Debian source-package workflows; their maintainers make the final repository and section decisions.
+For distribution submission, create and sign a tagged upstream release, generate `jwt-audit_0.4.1.orig.tar.gz`, build with `sbuild`, run `lintian` and `autopkgtest`, and maintain distribution-specific packaging branches. Kali and Parrot both follow Debian source-package workflows; their maintainers make the final repository and section decisions.
 
 ## Webcracy Auth Audit Suite
 
