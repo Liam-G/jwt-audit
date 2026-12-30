@@ -590,7 +590,7 @@ def _verify_signature(
         verification["status"] = "unavailable"
         verification["detail"] = (
             f"Algorithm {algorithm!r} requires the optional 'cryptography' backend, so the "
-            "signature was not checked; install jwt-audit[asymmetric]."
+            "signature was not checked; run: pip install 'cryptography>=42'."
         )
         return verification
     if "kid" in header and not isinstance(kid, str):

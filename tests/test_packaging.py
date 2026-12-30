@@ -183,7 +183,7 @@ def test_pypi_gets_only_files_built_from_the_tag_in_the_same_run() -> None:
         ("uv.lock", r'^name = "jwt-audit"\nversion = "([^"]+)"'),
         ("docs/jwt-audit.1", r'"jwt-audit ([^"]+)"'),
         ("debian/changelog", r"\Ajwt-audit \((.+)-\d+\)"),
-        ("README.md", r"Liam-G/jwt-audit@v(\S+)"),
+        ("README.md", r"Liam-G/jwt-audit@v([\w.]+)"),
         ("CHANGELOG.md", r"^## (\S+) - "),
     ],
 )

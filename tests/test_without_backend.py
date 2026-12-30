@@ -33,7 +33,7 @@ def test_verification_that_cannot_run_is_not_clean(
     assert cli.run([*arguments, "--format", "sarif"]) == 2
     results = json.loads(capsys.readouterr().out)["runs"][0]["results"]
     assert [item["ruleId"] for item in results] == ["JWT-SIGNATURE-VERIFICATION"]
-    assert "jwt-audit[asymmetric]" in results[0]["message"]["text"]
+    assert "pip install 'cryptography>=42'" in results[0]["message"]["text"]
 
 
 def test_symmetric_verification_needs_no_backend(tmp_path: Path) -> None:
